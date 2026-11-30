@@ -1,6 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { KrakenError, krakenGet, seg, summarisePage } from "./client.js";
+import { KrakenError, krakenGet, seg, sortByIntervalStart, summarisePage } from "./client.js";
+import { getSpending } from "./spending/index.js";
 
 const annotations = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true } as const;
 
@@ -9,6 +10,13 @@ const isoDate = z
   .describe("ISO 8601 datetime, ideally with a Z or offset, e.g. 2026-01-01T00:00:00Z. Without a timezone, Europe/London is assumed.");
 const page = z.number().int().min(1).optional().describe("Page number for paginated results (use next_page from the previous call).");
 const pageSize = z.number().int().min(1).max(1500).optional().describe("Results per page (default 100, max 1500).");
+const consumptionPageSize = z
+  .number()
+  .int()
+  .min(1)
+  .max(25000)
+  .optional()
+  .describe("Results per page (default 100, max 25000: a year of half-hours).");
 
 async function run(fn: () => Promise<unknown>) {
   try {
@@ -122,29 +130,53 @@ export function registerTools(server: McpServer) {
       description:
         "Get smart-meter consumption for an electricity meter (MPAN + serial) or gas meter (MPRN + serial). Needs OCTOPUS_API_KEY. " +
         "Half-hourly by default. Electricity is in kWh. Gas is in kWh for SMETS1 and m³ for SMETS2. " +
-        "Use group_by to aggregate, and order_by=period for oldest first (default is newest first). Get the identifiers from get_account.",
+        "Results are sorted oldest first. Use group_by to aggregate. For costs, use get_spending. Get the identifiers from get_account.",
       inputSchema: {
         fuel: z.enum(["electricity", "gas"]),
         meter_point: z.string().min(1).describe("MPAN for electricity, MPRN for gas."),
         serial_number: z.string().min(1).describe("Meter serial number."),
         period_from: isoDate.optional(),
         period_to: isoDate.optional(),
-        group_by: z.enum(["day", "week", "month", "quarter"]).optional(),
-        order_by: z.enum(["period", "-period"]).optional(),
+        group_by: z.enum(["hour", "day", "week", "month", "quarter"]).optional(),
         page,
-        page_size: pageSize,
+        page_size: consumptionPageSize,
       },
       annotations,
     },
     ({ fuel, meter_point, serial_number, ...query }) =>
       run(async () =>
-        summarisePage(
-          await krakenGet(
-            `/${fuel}-meter-points/${seg(meter_point)}/meters/${seg(serial_number)}/consumption/`,
-            query,
-            { auth: true },
+        sortByIntervalStart(
+          summarisePage(
+            await krakenGet(
+              `/${fuel}-meter-points/${seg(meter_point)}/meters/${seg(serial_number)}/consumption/`,
+              query,
+              { auth: true },
+            ),
           ),
         ),
       ),
+  );
+
+  server.registerTool(
+    "get_spending",
+    {
+      title: "Estimate energy spend",
+      description:
+        "Estimated cost (inc. VAT) of the user's electricity and gas for a period, from smart-meter data and tariff rates. " +
+        "Needs OCTOPUS_API_KEY. Returns totals, a day/week/month breakdown split into energy and standing charges, coverage, and assumptions. " +
+        "The estimate stops at the last full day of meter data (see coverage) and excludes credits and bill adjustments.",
+      inputSchema: {
+        period_from: isoDate.describe("Start of the period (inclusive). " + isoDate.description),
+        period_to: isoDate.describe("End of the period (exclusive), e.g. the 1st of the next month. " + isoDate.description),
+        group_by: z.enum(["day", "week", "month"]).optional().describe("Breakdown buckets in UK local time; weeks start Monday. Default month."),
+        account_number: z.string().min(1).optional().describe("Defaults to OCTOPUS_ACCOUNT_NUMBER if set."),
+        payment_method: z
+          .enum(["DIRECT_DEBIT", "NON_DIRECT_DEBIT"])
+          .optional()
+          .describe("Which variable-tariff prices apply. Default DIRECT_DEBIT; the API does not say how the account pays."),
+      },
+      annotations,
+    },
+    (args) => run(() => getSpending(args)),
   );
 }

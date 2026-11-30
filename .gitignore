@@ -1,3 +1,5 @@
 node_modules
 dist
 *.tgz
+.env
+src/spending/__fixtures__/owner-bills.json

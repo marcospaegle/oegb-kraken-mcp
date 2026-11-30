@@ -1,4 +1,4 @@
-const BASE_URL = (process.env.OCTOPUS_API_BASE_URL ?? "https://api.oegb-kraken.energy/v1").replace(/\/+$/, "");
+const BASE_URL = (process.env.OCTOPUS_API_BASE_URL?.trim() || "https://api.oegb-kraken.energy/v1").replace(/\/+$/, "");
 
 export class KrakenError extends Error {}
 
@@ -13,7 +13,21 @@ export async function krakenGet(path: string, query: Query = {}, opts: { auth?: 
   for (const [k, v] of Object.entries(query)) {
     if (v !== undefined && v !== "") url.searchParams.set(k, String(v));
   }
+  return getUrl(url, opts);
+}
 
+/** Fetch every page of a paginated endpoint by following `next`, and return the concatenated results. */
+export async function krakenGetAll(path: string, query: Query = {}, opts: { auth?: boolean } = {}): Promise<unknown[]> {
+  let page = (await krakenGet(path, query, opts)) as Paginated;
+  const results = [...(page.results ?? [])];
+  while (page.next) {
+    page = (await getUrl(new URL(page.next), opts)) as Paginated;
+    results.push(...(page.results ?? []));
+  }
+  return results;
+}
+
+async function getUrl(url: URL, opts: { auth?: boolean }): Promise<unknown> {
   const headers: Record<string, string> = { Accept: "application/json", "User-Agent": "oegb-kraken-mcp" };
   const apiKey = process.env.OCTOPUS_API_KEY;
   if (opts.auth && !apiKey) {
@@ -57,4 +71,13 @@ export function summarisePage(data: unknown): unknown {
     nextPage = n ? Number(n) : null;
   }
   return { count: p.count, next_page: nextPage, results: p.results };
+}
+
+/** Sort consumption results oldest first. The API ignores order_by, and offsets mix Z and +01:00, so compare instants. */
+export function sortByIntervalStart(data: unknown): unknown {
+  const p = data as Paginated;
+  if (!p || !Array.isArray(p.results)) return data;
+  const start = (r: unknown) => Date.parse((r as { interval_start?: string })?.interval_start ?? "");
+  if (!p.results.every((r) => !Number.isNaN(start(r)))) return data;
+  return { ...p, results: [...p.results].sort((a, b) => start(a) - start(b)) };
 }

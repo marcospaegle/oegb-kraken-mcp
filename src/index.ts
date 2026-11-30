@@ -9,7 +9,7 @@ const server = new McpServer(
     instructions:
       "Read-only access to the Octopus Energy (Kraken) REST API. Products and tariff rates are public. " +
       "Account and consumption data need the user's OCTOPUS_API_KEY. Typical flow: get_account gives the meter IDs and tariff codes, " +
-      "then call get_consumption and get_tariff_rates. Use ISO 8601 datetimes with Z." +
+      "then call get_consumption and get_tariff_rates. For costs, call get_spending. Use ISO 8601 datetimes with Z." +
       (process.env.OCTOPUS_ACCOUNT_NUMBER?.trim()
         ? " The user's account number is configured: call get_account without arguments instead of asking for it."
         : ""),
