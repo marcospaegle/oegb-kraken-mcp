@@ -4,7 +4,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { registerTools } from "./tools.js";
 
 const server = new McpServer(
-  { name: "oegb-kraken", version: "0.2.0" },
+  { name: "oegb-kraken", version: "0.3.0" },
   {
     instructions:
       "Read-only access to the Octopus Energy (Kraken) REST API. Products and tariff rates are public. " +
